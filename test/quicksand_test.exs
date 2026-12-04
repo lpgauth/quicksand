@@ -894,6 +894,18 @@ defmodule QuicksandTest do
       Quicksand.stop(rt)
     end
 
+    test "runtime collects cycles again after the live heap shrinks" do
+      {:ok, rt} = Quicksand.start(memory_limit: 8 * 1024 * 1024)
+      assert {:ok, 1} = Quicksand.eval(rt, "globalThis.keep = new Uint8Array(6 << 20); 1")
+      assert {:ok, _} = Quicksand.eval(rt, "({})")
+      assert {:ok, true} = Quicksand.eval(rt, "delete globalThis.keep")
+      code = "for (let i = 0; i < 200000; i++) { const a = {}; a.self = a } 'done'"
+      assert {:error, message} = Quicksand.eval(rt, code)
+      assert message =~ "out of memory"
+      assert {:ok, "done"} = Quicksand.eval(rt, code)
+      Quicksand.stop(rt)
+    end
+
     test "results count toward the memory limit" do
       {:ok, rt} = Quicksand.start(memory_limit: 1024 * 1024)
       assert {:error, "out of memory"} = Quicksand.eval(rt, "var a = []; a.length = 5e6; a")

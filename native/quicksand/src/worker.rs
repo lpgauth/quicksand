@@ -145,7 +145,9 @@ impl Worker {
 
     // After each collection QuickJS moves its threshold to 1.5 times the live
     // heap. Once that is past the memory limit it never collects cycles again,
-    // so the garbage that filled the heap would fail every later eval.
+    // so the garbage that filled the heap would fail every later eval. The
+    // reset only lasts while the live heap is below it: if the live heap shrank
+    // since the threshold was raised, later evals collect cycles again.
     fn collect_garbage(&self) {
         let runtime = self.context.runtime();
         runtime.run_gc();
