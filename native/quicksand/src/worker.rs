@@ -1,6 +1,5 @@
 //! The thread that owns a QuickJS runtime and evaluates code on it.
 
-use std::borrow::Cow;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,8 +30,9 @@ const GC_THRESHOLD: usize = 4 * 1024 * 1024;
 // QuickJS cannot discard queued jobs, so once an eval has to stop the
 // remaining ones still run (and abort at their next interrupt check) instead
 // of leaking into the next eval. Short jobs can keep queueing more, so the
-// drain is capped.
-const MAX_JOBS_AFTER_INTERRUPT: usize = 10_000;
+// drain is capped. A drain stops at each failed job, and once the deadline has
+// passed every interrupt check fails one.
+const MAX_JOB_FAILURES_AFTER_INTERRUPT: usize = 5;
 
 pub struct EvalRequest {
     pub code: String,
@@ -172,13 +172,11 @@ impl Worker {
     }
 
     fn eval(&self, request: &EvalRequest) -> EvalResult {
-        let code = escape_nul(&request.code);
-
         self.context.with(|ctx| {
             let mut shadowed = Vec::new();
             let result = self
                 .install_callbacks(&ctx, request, &mut shadowed)
-                .and_then(|()| self.evaluate(&ctx, &code));
+                .and_then(|()| self.evaluate(&ctx, &request.code));
             // An eval that ran past its deadline timed out, even if its own
             // code returned before its jobs were interrupted.
             let result = match self.interrupted_reason() {
@@ -201,8 +199,8 @@ impl Worker {
     }
 
     fn drain_jobs(&self, ctx: &Ctx<'_>) {
-        let mut budget = MAX_JOBS_AFTER_INTERRUPT;
-        while ctx.execute_pending_job() {
+        let mut budget = MAX_JOB_FAILURES_AFTER_INTERRUPT;
+        while ctx.drain_jobs().is_err() {
             if self.interrupt.is_due() {
                 budget -= 1;
                 if budget == 0 {
@@ -349,33 +347,6 @@ impl Worker {
 
 fn gc_threshold(memory_limit: usize) -> usize {
     GC_THRESHOLD.min(memory_limit / 2)
-}
-
-/// rquickjs 0.14 hands the source to QuickJS as a C string, so it rejects NUL
-/// bytes. `\u0000` reads the same inside strings, comments and regexes, and a
-/// raw NUL anywhere else is a syntax error anyway. After an odd run of
-/// backslashes the last one already starts an escape, so only `u0000` is
-/// added.
-fn escape_nul(code: &str) -> Cow<'_, str> {
-    if !code.contains('\0') {
-        return Cow::Borrowed(code);
-    }
-
-    let mut escaped = String::with_capacity(code.len() + 16);
-    let mut backslashes = 0_usize;
-    for character in code.chars() {
-        match character {
-            '\0' if backslashes % 2 == 1 => escaped.push_str("u0000"),
-            '\0' => escaped.push_str("\\u0000"),
-            _ => escaped.push(character),
-        }
-        backslashes = if character == '\\' {
-            backslashes + 1
-        } else {
-            0
-        };
-    }
-    Cow::Owned(escaped)
 }
 
 /// Returns a promise's settled value, or the value itself if it is not one.

@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 rustler = { version = "0.38", default-features = false, features = ["big_integer", "derive", "nif_version_2_15"] }
-rquickjs = { version = "0.14", features = ["parallel"] }
+rquickjs = { version = "0.15", features = ["parallel"] }
 
 # Google Rust style guide rules that clippy can check.
 [lints.clippy]
